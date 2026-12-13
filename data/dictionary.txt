@@ -1,0 +1,47 @@
+# Словарь запросов приложения SWAPI Explorer
+# Формат строки: псевдоним|тип ресурса SWAPI|поисковая строка для параметра search
+# Строки, начинающиеся с #, и пустые строки игнорируются. Кодировка UTF-8.
+
+# --- русские слова ---
+йода|people|Yoda
+дарт вейдер|people|Darth Vader
+люк скайуокер|people|Luke Skywalker
+лея органа|people|Leia Organa
+хан соло|people|Han Solo
+оби-ван кеноби|people|Obi-Wan
+чубакка|people|Chewbacca
+татуин|planets|Tatooine
+дагоба|planets|Dagobah
+хот|planets|Hoth
+набу|planets|Naboo
+эндор|planets|Endor
+новая надежда|films|A New Hope
+империя наносит ответный удар|films|Empire Strikes Back
+возвращение джедая|films|Return of the Jedi
+вуки|species|Wookie
+хатт|species|Hutt
+тысячелетний сокол|starships|Millennium Falcon
+звезда смерти|starships|Death Star
+песчаный краулер|vehicles|Sand Crawler
+
+# --- английские слова ---
+yoda|people|Yoda
+darth vader|people|Darth Vader
+luke skywalker|people|Luke Skywalker
+leia organa|people|Leia Organa
+han solo|people|Han Solo
+obi-wan kenobi|people|Obi-Wan
+chewbacca|people|Chewbacca
+tatooine|planets|Tatooine
+dagobah|planets|Dagobah
+hoth|planets|Hoth
+naboo|planets|Naboo
+endor|planets|Endor
+a new hope|films|A New Hope
+the empire strikes back|films|Empire Strikes Back
+return of the jedi|films|Return of the Jedi
+wookiee|species|Wookie
+hutt|species|Hutt
+millennium falcon|starships|Millennium Falcon
+death star|starships|Death Star
+sand crawler|vehicles|Sand Crawler

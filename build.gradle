@@ -1,0 +1,78 @@
+plugins {
+    id 'java'
+    id 'application'
+}
+
+group = 'ru.sut'
+version = '1.0'
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
+
+repositories {
+    mavenCentral()
+}
+
+// JavaFX поставляется в jar-файлах отдельно для каждой операционной системы
+def osName = System.getProperty('os.name').toLowerCase()
+def fxPlatform = osName.contains('win') ? 'win' : (osName.contains('mac') ? 'mac' : 'linux')
+
+dependencies {
+    implementation 'io.rest-assured:rest-assured:5.5.0'
+    implementation 'com.fasterxml.jackson.core:jackson-databind:2.17.2'
+    implementation 'org.apache.logging.log4j:log4j-api:2.23.1'
+    implementation 'org.apache.logging.log4j:log4j-core:2.23.1'
+    ['base', 'graphics', 'controls'].each { module ->
+        implementation "org.openjfx:javafx-${module}:17.0.10:${fxPlatform}"
+    }
+
+    testImplementation platform('org.junit:junit-bom:5.10.3')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+application {
+    mainClass = 'ru.sut.swapi.Main'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+test {
+    useJUnitPlatform()
+}
+
+javadoc {
+    options.encoding = 'UTF-8'
+    options.addStringOption('Xdoclint:none', '-quiet')
+}
+
+// Запуск консольной версии: gradle run --console=plain
+run {
+    standardInput = System.in
+}
+
+jar {
+    archiveFileName = 'swapi-explorer.jar'
+    manifest {
+        attributes(
+            'Main-Class': 'ru.sut.swapi.Main',
+            'Class-Path': configurations.runtimeClasspath.files.collect { "lib/${it.name}" }.join(' ')
+        )
+    }
+}
+
+// Готовая папка для запуска на другом компьютере: gradle dist -> build/dist
+tasks.register('dist', Copy) {
+    dependsOn jar, javadoc
+    into layout.buildDirectory.dir('dist')
+    from(jar)
+    from(configurations.runtimeClasspath) { into 'lib' }
+    from('data') { into 'data' }
+    from(javadoc.destinationDir) { into 'docs' }
+    from('start.bat')
+    from('start-gui.bat')
+}
