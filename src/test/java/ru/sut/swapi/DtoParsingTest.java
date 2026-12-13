@@ -55,6 +55,23 @@ class DtoParsingTest {
     }
 
     @Test
+    void emptyBodyIsRejected() {
+        assertThrows(SwapiException.class, () -> client.parseJson("", Person.class));
+    }
+
+    @Test
+    void htmlInsteadOfJsonIsRejected() {
+        assertThrows(SwapiException.class,
+                () -> client.parseJson("<html><body>502 Bad Gateway</body></html>", Person.class));
+    }
+
+    @Test
+    void nullResultsGiveEmptyList() {
+        assertEquals(0, client.parseSearchResults("{\"count\":0,\"results\":null}", Person.class).size());
+        assertEquals(0, client.parseSearchResults("{\"count\":0}", Person.class).size());
+    }
+
+    @Test
     void brokenJsonThrowsDomainException() {
         assertThrows(SwapiException.class, () -> client.parseJson("{not json", Person.class));
     }

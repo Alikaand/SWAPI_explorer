@@ -1,6 +1,5 @@
 target/
 build/
-dist/
 logs/
 .gradle/
 .idea/

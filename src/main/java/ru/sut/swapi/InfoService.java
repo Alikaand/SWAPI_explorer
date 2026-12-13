@@ -61,6 +61,18 @@ public class InfoService {
         Person p = found.get(0);
         StringBuilder sb = new StringBuilder();
         title(sb, "Персонаж: " + p.getName());
+        appendPersonTraits(sb, p);
+        appendPersonLinks(sb, p);
+        return sb.toString();
+    }
+
+    /**
+     * Добавляет собственные характеристики персонажа.
+     *
+     * @param sb накопитель текста
+     * @param p  персонаж
+     */
+    private void appendPersonTraits(StringBuilder sb, Person p) {
         line(sb, "Год рождения", p.getBirthYear());
         line(sb, "Пол", translate(p.getGender()));
         line(sb, "Рост", unit(p.getHeight(), "см"));
@@ -68,6 +80,16 @@ public class InfoService {
         line(sb, "Цвет волос", translate(p.getHairColor()));
         line(sb, "Цвет глаз", translate(p.getEyeColor()));
         line(sb, "Цвет кожи", translate(p.getSkinColor()));
+    }
+
+    /**
+     * Добавляет данные, которые требуют дополнительных запросов: планету, расы,
+     * фильмы, звездолёты и транспорт.
+     *
+     * @param sb накопитель текста
+     * @param p  персонаж
+     */
+    private void appendPersonLinks(StringBuilder sb, Person p) {
         if (p.getHomeworld() != null) {
             Planet home = client.getByUrl(p.getHomeworld(), Planet.class);
             line(sb, "Родная планета",
@@ -77,7 +99,6 @@ public class InfoService {
         line(sb, "Фильмы", filmTitles(p.getFilms()));
         line(sb, "Звездолёты", names(p.getStarships(), Starship.class, Starship::getName));
         line(sb, "Транспорт", names(p.getVehicles(), Vehicle.class, Vehicle::getName));
-        return sb.toString();
     }
 
     /**
@@ -126,7 +147,8 @@ public class InfoService {
         line(sb, "Продюсеры", f.getProducer());
         line(sb, "Дата выхода", f.getReleaseDate());
         line(sb, "Начало титров", shorten(f.getOpeningCrawl(), 220));
-        line(sb, "Персонажей в базе", String.valueOf(f.getCharacters().size()));
+        line(sb, "Персонажей в базе",
+                String.valueOf(f.getCharacters() == null ? 0 : f.getCharacters().size()));
         line(sb, "Некоторые персонажи", names(f.getCharacters(), Person.class, Person::getName));
         line(sb, "Планеты", names(f.getPlanets(), Planet.class, Planet::getName));
         line(sb, "Звездолёты", names(f.getStarships(), Starship.class, Starship::getName));
@@ -147,18 +169,38 @@ public class InfoService {
         Species s = found.get(0);
         StringBuilder sb = new StringBuilder();
         title(sb, "Раса: " + s.getName());
+        appendSpeciesFacts(sb, s);
+        appendSpeciesLinks(sb, s);
+        return sb.toString();
+    }
+
+    /**
+     * Добавляет собственные характеристики расы.
+     *
+     * @param sb накопитель текста
+     * @param s  раса
+     */
+    private void appendSpeciesFacts(StringBuilder sb, Species s) {
         line(sb, "Классификация", s.getClassification());
         line(sb, "Статус", s.getDesignation());
         line(sb, "Язык", s.getLanguage());
         line(sb, "Средний рост", unit(s.getAverageHeight(), "см"));
         line(sb, "Продолжительность жизни", unit(s.getAverageLifespan(), "лет"));
+    }
+
+    /**
+     * Добавляет данные, требующие дополнительных запросов: планету, представителей, фильмы.
+     *
+     * @param sb накопитель текста
+     * @param s  раса
+     */
+    private void appendSpeciesLinks(StringBuilder sb, Species s) {
         if (s.getHomeworld() != null) {
             line(sb, "Родная планета",
                     client.getByUrl(s.getHomeworld(), Planet.class).getName());
         }
         line(sb, "Представители", names(s.getPeople(), Person.class, Person::getName));
         line(sb, "Фильмы", filmTitles(s.getFilms()));
-        return sb.toString();
     }
 
     /**
@@ -175,6 +217,19 @@ public class InfoService {
         Starship s = found.get(0);
         StringBuilder sb = new StringBuilder();
         title(sb, "Звездолёт: " + s.getName());
+        appendStarshipFacts(sb, s);
+        line(sb, "Пилоты", names(s.getPilots(), Person.class, Person::getName));
+        line(sb, "Фильмы", filmTitles(s.getFilms()));
+        return sb.toString();
+    }
+
+    /**
+     * Добавляет технические характеристики звездолёта.
+     *
+     * @param sb накопитель текста
+     * @param s  звездолёт
+     */
+    private void appendStarshipFacts(StringBuilder sb, Starship s) {
         line(sb, "Модель", s.getModel());
         line(sb, "Производитель", s.getManufacturer());
         line(sb, "Класс", s.getStarshipClass());
@@ -184,9 +239,6 @@ public class InfoService {
         line(sb, "Пассажиры", s.getPassengers());
         line(sb, "Гиперпривод", s.getHyperdriveRating());
         line(sb, "Скорость (MGLT)", s.getMglt());
-        line(sb, "Пилоты", names(s.getPilots(), Person.class, Person::getName));
-        line(sb, "Фильмы", filmTitles(s.getFilms()));
-        return sb.toString();
     }
 
     /**

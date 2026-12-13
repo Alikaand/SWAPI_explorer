@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.List;
 import java.util.Optional;
 import javafx.application.Application;
@@ -24,6 +23,8 @@ import javafx.scene.layout.VBox;
 import javafx.stage.Stage;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import ru.sut.swapi.DictionaryLocator;
+import ru.sut.swapi.DictionaryReloader;
 import ru.sut.swapi.InfoService;
 import ru.sut.swapi.QueryDictionary;
 import ru.sut.swapi.QueryEntry;
@@ -36,8 +37,9 @@ import ru.sut.swapi.SwapiClient;
 public class GuiApp extends Application {
 
     private static final Logger LOG = LogManager.getLogger(GuiApp.class);
-    private static final Path DICTIONARY_PATH = Paths.get("data", "dictionary.txt");
+    private static final Path DICTIONARY_PATH = DictionaryLocator.locate(new String[0]);
 
+    private DictionaryReloader reloader;
     private QueryDictionary dictionary;
     private SwapiClient client;
     private InfoService service;
@@ -45,6 +47,8 @@ public class GuiApp extends Application {
     private final TextField input = new TextField();
     private final Button findButton = new Button("Найти");
     private final Button dictionaryButton = new Button("Показать словарь");
+    private final Button reloadButton = new Button("Обновить словарь");
+    private final ListView<String> words = new ListView<>();
     private final TextArea output = new TextArea();
     private final Label status = new Label();
 
@@ -62,8 +66,18 @@ public class GuiApp extends Application {
         client = new SwapiClient();
         service = new InfoService(client);
         LOG.info("Графический интерфейс запущен, слов в словаре: {}", dictionary.size());
-
         configureControls();
+        stage.setTitle("SWAPI Explorer");
+        stage.setScene(new Scene(buildRoot(), 900, 600));
+        stage.show();
+    }
+
+    /**
+     * Собирает корневую панель окна из верхней панели, списка слов и области вывода.
+     *
+     * @return корневая панель
+     */
+    private BorderPane buildRoot() {
         BorderPane root = new BorderPane();
         root.setPadding(new Insets(10));
         root.setTop(buildTopPanel());
@@ -71,10 +85,7 @@ public class GuiApp extends Application {
         root.setCenter(output);
         root.setBottom(status);
         BorderPane.setMargin(output, new Insets(10, 0, 10, 10));
-
-        stage.setTitle("SWAPI Explorer");
-        stage.setScene(new Scene(root, 900, 600));
-        stage.show();
+        return root;
     }
 
     /**
@@ -84,7 +95,8 @@ public class GuiApp extends Application {
      */
     private boolean loadDictionary() {
         try {
-            dictionary = QueryDictionary.load(DICTIONARY_PATH);
+            reloader = new DictionaryReloader(DICTIONARY_PATH);
+            dictionary = reloader.get();
             return true;
         } catch (IOException | RuntimeException e) {
             LOG.error("Словарь не загружен из {}: {}", DICTIONARY_PATH, e.getMessage());
@@ -105,6 +117,7 @@ public class GuiApp extends Application {
         input.setOnAction(event -> search(input.getText()));
         findButton.setOnAction(event -> search(input.getText()));
         dictionaryButton.setOnAction(event -> showDictionaryFile());
+        reloadButton.setOnAction(event -> reloadDictionaryManually());
         output.setEditable(false);
         output.setWrapText(true);
         output.setStyle("-fx-font-family: 'Consolas', 'Monospaced'; -fx-font-size: 13;");
@@ -118,7 +131,7 @@ public class GuiApp extends Application {
      */
     private HBox buildTopPanel() {
         HBox.setHgrow(input, Priority.ALWAYS);
-        HBox panel = new HBox(8, input, findButton, dictionaryButton);
+        HBox panel = new HBox(8, input, findButton, dictionaryButton, reloadButton);
         panel.setPadding(new Insets(0, 0, 10, 0));
         return panel;
     }
@@ -129,8 +142,7 @@ public class GuiApp extends Application {
      * @return панель со списком
      */
     private VBox buildWordList() {
-        ListView<String> words = new ListView<>();
-        dictionary.all().forEach(entry -> words.getItems().add(entry.alias()));
+        fillWordList();
         words.setOnMouseClicked(event -> {
             String selected = words.getSelectionModel().getSelectedItem();
             if (selected != null) {
@@ -155,6 +167,7 @@ public class GuiApp extends Application {
             return;
         }
         LOG.info("Запрос из интерфейса: {}", text);
+        refreshDictionary();
         Optional<QueryEntry> entry = dictionary.find(text);
         if (entry.isEmpty()) {
             LOG.warn("Запрос отсутствует в словаре: {}", text);
@@ -162,6 +175,33 @@ public class GuiApp extends Application {
             return;
         }
         startBackgroundRequest(entry.get());
+    }
+
+    /** Заполняет список слов текущим словарём. */
+    private void fillWordList() {
+        words.getItems().setAll(dictionary.all().stream().map(QueryEntry::alias).toList());
+    }
+
+    /** Подхватывает изменения файла словаря, если он был отредактирован. */
+    private void refreshDictionary() {
+        QueryDictionary fresh = reloader.get();
+        if (fresh != dictionary) {
+            dictionary = fresh;
+            fillWordList();
+            status.setText("Словарь обновлён, слов: " + dictionary.size());
+        }
+    }
+
+    /** Принудительно перечитывает файл словаря (кнопка «Обновить словарь»). */
+    private void reloadDictionaryManually() {
+        try {
+            dictionary = reloader.reload();
+            fillWordList();
+            status.setText("Словарь перечитан, слов: " + dictionary.size());
+        } catch (IOException | RuntimeException e) {
+            LOG.error("Словарь не перечитан: {}", e.getMessage());
+            output.setText("Не удалось обновить словарь: " + e.getMessage());
+        }
     }
 
     /**
@@ -187,27 +227,53 @@ public class GuiApp extends Application {
     private void startBackgroundRequest(QueryEntry entry) {
         setBusy(true);
         int before = client.getRequestCounter();
-        Task<String> task = new Task<>() {
+        Task<String> task = createTask(entry);
+        task.setOnSucceeded(event -> showResult(task.getValue(), before));
+        task.setOnFailed(event -> showFailure(entry, task.getException()));
+        Thread worker = new Thread(task, "swapi-request");
+        worker.setDaemon(true);
+        worker.start();
+    }
+
+    /**
+     * Создаёт задачу, которая формирует справку по записи словаря.
+     *
+     * @param entry запись словаря
+     * @return задача для выполнения в фоновом потоке
+     */
+    private Task<String> createTask(QueryEntry entry) {
+        return new Task<>() {
             @Override
             protected String call() {
                 return service.describe(entry);
             }
         };
-        task.setOnSucceeded(event -> {
-            output.setText(task.getValue());
-            status.setText("Запросов к API для этого ответа: "
-                    + (client.getRequestCounter() - before));
-            setBusy(false);
-        });
-        task.setOnFailed(event -> {
-            LOG.error("Ошибка запроса «{}»: {}", entry.alias(), task.getException().getMessage());
-            output.setText("Ошибка: " + task.getException().getMessage());
-            status.setText("Запрос завершился ошибкой");
-            setBusy(false);
-        });
-        Thread worker = new Thread(task, "swapi-request");
-        worker.setDaemon(true);
-        worker.start();
+    }
+
+    /**
+     * Показывает готовую справку и число выполненных запросов.
+     *
+     * @param text           текст справки
+     * @param requestsBefore значение счётчика запросов до начала работы
+     */
+    private void showResult(String text, int requestsBefore) {
+        output.setText(text);
+        status.setText("Запросов к API для этого ответа: "
+                + (client.getRequestCounter() - requestsBefore));
+        setBusy(false);
+    }
+
+    /**
+     * Показывает сообщение об ошибке вместо справки.
+     *
+     * @param entry запись словаря
+     * @param error причина сбоя
+     */
+    private void showFailure(QueryEntry entry, Throwable error) {
+        LOG.error("Ошибка запроса «{}»: {}", entry.alias(), error.getMessage());
+        output.setText("Ошибка: " + error.getMessage());
+        status.setText("Запрос завершился ошибкой");
+        setBusy(false);
     }
 
     /**

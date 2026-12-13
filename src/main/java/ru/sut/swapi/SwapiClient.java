@@ -71,9 +71,27 @@ public class SwapiClient {
     public <T> List<T> search(ResourceType type, String term, Class<T> dtoClass) {
         String url = BASE_URI + "/" + type.getPath() + "/";
         Response response = executeGet(url, term);
+        return parseSearchResults(response.asString(), dtoClass);
+    }
+
+    /**
+     * Разбирает ответ поиска. Отсутствующий или пустой список результатов
+     * считается пустым результатом, а не ошибкой.
+     *
+     * @param json     тело ответа
+     * @param dtoClass класс DTO элементов
+     * @param <T>      тип DTO
+     * @return найденные объекты (список может быть пустым)
+     * @throws SwapiException если JSON повреждён
+     */
+    <T> List<T> parseSearchResults(String json, Class<T> dtoClass) {
         JavaType javaType = mapper.getTypeFactory()
                 .constructParametricType(SearchResponse.class, dtoClass);
-        SearchResponse<T> page = parse(response.asString(), javaType);
+        SearchResponse<T> page = parse(json, javaType);
+        if (page.getResults() == null) {
+            LOG.warn("В ответе поиска нет списка results");
+            return new ArrayList<>();
+        }
         return new ArrayList<>(page.getResults());
     }
 
@@ -123,26 +141,71 @@ public class SwapiClient {
      * @throws SwapiException при сетевой ошибке или другом коде ответа
      */
     private Response executeGet(String url, String searchTerm) {
+        requestCounter++;
+        LOG.info("GET {}{}", url, searchTerm == null ? "" : "?search=" + searchTerm);
+        Response response = sendRequest(url, searchTerm);
+        checkResponse(response, url);
+        return response;
+    }
+
+    /**
+     * Отправляет GET-запрос; сетевые сбои превращает в {@link SwapiException}.
+     *
+     * @param url        полный адрес
+     * @param searchTerm значение параметра search или {@code null}
+     * @return ответ сервера (код ещё не проверен)
+     */
+    private Response sendRequest(String url, String searchTerm) {
         RequestSpecification request = RestAssured.given().spec(spec);
         if (searchTerm != null) {
             request.queryParam("search", searchTerm);
         }
-        requestCounter++;
-        LOG.info("GET {}{}", url, searchTerm == null ? "" : "?search=" + searchTerm);
-        Response response;
         try {
-            response = request.when().get(url);
+            return request.when().get(url);
         } catch (Exception e) {
             LOG.error("Сетевая ошибка при запросе {}: {}", url, e.getMessage());
             throw new SwapiException("Не удалось выполнить запрос к " + url
                     + ": " + e.getMessage(), e);
         }
+    }
+
+    /**
+     * Проверяет код ответа и наличие тела.
+     *
+     * @param response ответ сервера
+     * @param url      адрес запроса (для сообщения)
+     * @throws SwapiException если код не 200 или тело пустое
+     */
+    private void checkResponse(Response response, String url) {
         if (response.statusCode() != 200) {
             LOG.warn("Код ответа {} для {}", response.statusCode(), url);
-            throw new SwapiException("Сервер вернул код " + response.statusCode()
-                    + " для " + url);
+            throw new SwapiException(describeStatus(response.statusCode()) + " (код "
+                    + response.statusCode() + ", " + url + ")");
         }
-        return response;
+        String body = response.asString();
+        if (body == null || body.isBlank()) {
+            LOG.warn("Пустое тело ответа для {}", url);
+            throw new SwapiException("Сервер вернул пустой ответ (" + url + ")");
+        }
+    }
+
+    /**
+     * Подбирает понятное описание для кода ответа HTTP.
+     *
+     * @param code код ответа
+     * @return текст для пользователя
+     */
+    private static String describeStatus(int code) {
+        if (code == 404) {
+            return "Объект не найден на сервере";
+        }
+        if (code == 429) {
+            return "Превышен лимит запросов к SWAPI, повторите позже";
+        }
+        if (code >= 500) {
+            return "Сервис SWAPI временно недоступен";
+        }
+        return "Неожиданный ответ сервера";
     }
 
     /**
@@ -156,7 +219,11 @@ public class SwapiClient {
      */
     private <T> T parse(String json, JavaType javaType) {
         try {
-            return mapper.readValue(json, javaType);
+            T value = mapper.readValue(json, javaType);
+            if (value == null) {
+                throw new SwapiException("Сервер вернул пустой JSON");
+            }
+            return value;
         } catch (JsonProcessingException e) {
             LOG.error("Ошибка разбора JSON: {}", e.getOriginalMessage());
             throw new SwapiException("Ошибка разбора JSON: " + e.getOriginalMessage(), e);

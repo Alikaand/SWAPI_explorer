@@ -1,0 +1,1 @@
+packageSearchIndex = [{"l":"All Packages","u":"allpackages-index.html"},{"l":"ru.sut.swapi"},{"l":"ru.sut.swapi.dto"},{"l":"ru.sut.swapi.gui"}];updateSearchResults();

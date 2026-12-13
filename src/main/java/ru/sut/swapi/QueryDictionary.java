@@ -58,25 +58,42 @@ public class QueryDictionary {
         for (String line : lines) {
             number++;
             String trimmed = line.trim();
-            if (trimmed.isEmpty() || trimmed.startsWith("#")) {
-                continue;
+            if (!trimmed.isEmpty() && !trimmed.startsWith("#")) {
+                QueryEntry entry = parseLine(trimmed, number);
+                dictionary.entries.put(normalize(entry.alias()), entry);
             }
-            String[] parts = trimmed.split("\\|");
-            if (parts.length != 3) {
-                throw new IllegalArgumentException("Строка " + number
-                        + ": ожидался формат «псевдоним|тип|поиск»");
-            }
-            QueryEntry entry = new QueryEntry(
-                    parts[0].trim(),
-                    ResourceType.fromPath(parts[1]),
-                    parts[2].trim());
-            dictionary.entries.put(normalize(entry.alias()), entry);
         }
-        if (dictionary.size() < MIN_SIZE || dictionary.size() > MAX_SIZE) {
-            throw new IllegalStateException("Размер словаря должен быть от " + MIN_SIZE
-                    + " до " + MAX_SIZE + ", сейчас: " + dictionary.size());
-        }
+        dictionary.checkSize();
         return dictionary;
+    }
+
+    /**
+     * Разбирает одну строку словаря.
+     *
+     * @param line   непустая строка без комментария
+     * @param number номер строки в файле (для сообщения об ошибке)
+     * @return запись словаря
+     * @throws IllegalArgumentException если формат строки неверный
+     */
+    private static QueryEntry parseLine(String line, int number) {
+        String[] parts = line.split("\\|");
+        if (parts.length != 3) {
+            throw new IllegalArgumentException("Строка " + number
+                    + ": ожидался формат «псевдоним|тип|поиск»");
+        }
+        return new QueryEntry(parts[0].trim(), ResourceType.fromPath(parts[1]), parts[2].trim());
+    }
+
+    /**
+     * Проверяет, что размер словаря укладывается в допустимый диапазон.
+     *
+     * @throws IllegalStateException если слов меньше минимума или больше максимума
+     */
+    private void checkSize() {
+        if (size() < MIN_SIZE || size() > MAX_SIZE) {
+            throw new IllegalStateException("Размер словаря должен быть от " + MIN_SIZE
+                    + " до " + MAX_SIZE + ", сейчас: " + size());
+        }
     }
 
     /**

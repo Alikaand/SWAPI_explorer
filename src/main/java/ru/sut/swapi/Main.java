@@ -5,7 +5,6 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.List;
 import java.util.Optional;
 import java.util.Scanner;
@@ -16,7 +15,11 @@ import org.apache.logging.log4j.Logger;
 public class Main {
 
     private static final Logger LOG = LogManager.getLogger(Main.class);
-    private static final Path DEFAULT_DICTIONARY = Paths.get("data", "dictionary.txt");
+
+    /** Объекты, которые нужны на протяжении всего диалога. */
+    private record Session(PrintStream out, DictionaryReloader reloader,
+                           SwapiClient client, InfoService service, Path dictionaryPath) {
+    }
 
     /**
      * Точка входа приложения. Загружает словарь запросов, создаёт клиента SWAPI
@@ -26,83 +29,149 @@ public class Main {
      */
     public static void main(String[] args) {
         PrintStream out = new PrintStream(System.out, true, StandardCharsets.UTF_8);
-        Path dictionaryPath = args.length > 0 ? Paths.get(args[0]) : DEFAULT_DICTIONARY;
-
-        QueryDictionary dictionary;
-        try {
-            dictionary = QueryDictionary.load(dictionaryPath);
-        } catch (IOException | RuntimeException e) {
-            LOG.error("Словарь не загружен из {}: {}", dictionaryPath, e.getMessage());
-            out.println("Не удалось загрузить словарь из " + dictionaryPath + ": " + e.getMessage());
+        Path path = DictionaryLocator.locate(args);
+        DictionaryReloader reloader = openDictionary(out, path);
+        if (reloader == null) {
             return;
         }
-
-        LOG.info("Приложение запущено, слов в словаре: {}", dictionary.size());
         SwapiClient client = new SwapiClient();
-        InfoService service = new InfoService(client);
-
-        out.println("SWAPI Explorer. Слов в словаре: " + dictionary.size());
-        out.println("Введите запрос, «список» — показать словарь, «помощь» — справка, «выход» — завершить.");
-
-        try (Scanner in = new Scanner(System.in, StandardCharsets.UTF_8)) {
-            while (true) {
-                out.print("> ");
-                if (!in.hasNextLine()) {
-                    break;
-                }
-                String input = in.nextLine().trim();
-                if (input.isEmpty()) {
-                    continue;
-                }
-                String command = QueryDictionary.normalize(input);
-                if (command.equals("выход") || command.equals("exit")
-                        || command.equals("quit")) {
-                    break;
-                } else if (command.equals("помощь") || command.equals("help")) {
-                    printHelp(out);
-                } else if (command.equals("список") || command.equals("list")) {
-                    printDictionary(out, dictionaryPath);
-                } else {
-                    handleQuery(out, dictionary, service, client, input);
-                }
-            }
-        }
+        Session session = new Session(out, reloader, client, new InfoService(client), path);
+        LOG.info("Приложение запущено, слов в словаре: {}", reloader.get().size());
+        runDialog(session);
         LOG.info("Работа завершена, HTTP-запросов за сеанс: {}", client.getRequestCounter());
         out.println("До встречи! Выполнено HTTP-запросов: " + client.getRequestCounter());
     }
 
     /**
-     * Обрабатывает слово пользователя: ищет его в словаре, запрашивает данные
-     * у SWAPI и выводит справку. Для неизвестного слова показывает подсказки.
+     * Загружает словарь; при ошибке сообщает о ней пользователю.
      *
-     * @param out        поток вывода
-     * @param dictionary словарь запросов
-     * @param service    сервис формирования справки
-     * @param client     клиент SWAPI (нужен для счётчика запросов)
-     * @param input      строка, введённая пользователем
+     * @param out  поток вывода
+     * @param path путь к файлу словаря
+     * @return хранитель словаря или {@code null}, если загрузить не удалось
      */
-    private static void handleQuery(PrintStream out, QueryDictionary dictionary,
-                                    InfoService service, SwapiClient client, String input) {
+    private static DictionaryReloader openDictionary(PrintStream out, Path path) {
+        try {
+            return new DictionaryReloader(path);
+        } catch (IOException | RuntimeException e) {
+            LOG.error("Словарь не загружен из {}: {}", path, e.getMessage());
+            out.println("Не удалось загрузить словарь из " + path + ": " + e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Главный цикл: читает строки пользователя, пока он не введёт команду выхода.
+     *
+     * @param session объекты диалога
+     */
+    private static void runDialog(Session session) {
+        PrintStream out = session.out();
+        out.println("SWAPI Explorer. Слов в словаре: " + session.reloader().get().size());
+        out.println("Введите запрос, «список» — показать словарь, «обновить» — перечитать словарь, "
+                + "«помощь» — справка, «выход» — завершить.");
+        try (Scanner in = new Scanner(System.in, StandardCharsets.UTF_8)) {
+            boolean running = true;
+            while (running) {
+                out.print("> ");
+                running = in.hasNextLine() && handleLine(session, in.nextLine().trim());
+            }
+        }
+    }
+
+    /**
+     * Обрабатывает одну введённую строку: команду или слово из словаря.
+     *
+     * @param session объекты диалога
+     * @param input   введённая строка
+     * @return {@code false}, если пользователь попросил завершить работу
+     */
+    private static boolean handleLine(Session session, String input) {
+        if (input.isEmpty()) {
+            return true;
+        }
+        switch (QueryDictionary.normalize(input)) {
+            case "выход", "exit", "quit" -> {
+                return false;
+            }
+            case "помощь", "help" -> printHelp(session.out());
+            case "список", "list" -> printDictionary(session.out(), session.dictionaryPath());
+            case "обновить", "reload" -> reloadDictionary(session.out(), session.reloader());
+            default -> handleQuery(session, input);
+        }
+        return true;
+    }
+
+    /**
+     * Обрабатывает слово пользователя: ищет его в словаре и выводит справку
+     * или подсказки, если слова нет.
+     *
+     * @param session объекты диалога
+     * @param input   строка, введённая пользователем
+     */
+    private static void handleQuery(Session session, String input) {
         LOG.info("Запрос пользователя: {}", input);
+        QueryDictionary dictionary = session.reloader().get();
         Optional<QueryEntry> entry = dictionary.find(input);
         if (entry.isEmpty()) {
             LOG.warn("Запрос отсутствует в словаре: {}", input);
-            out.println("Запрос «" + input + "» отсутствует в словаре.");
-            List<String> hints = dictionary.suggest(input, 3);
-            if (!hints.isEmpty()) {
-                out.println("Возможно, вы имели в виду: " + String.join(", ", hints));
-            }
-            out.println("Команда «список» покажет все доступные запросы.");
-            return;
+            printUnknown(session.out(), dictionary, input);
+        } else {
+            printReport(session, entry.get(), input);
         }
-        int before = client.getRequestCounter();
+    }
+
+    /**
+     * Сообщает, что слова нет в словаре, и предлагает похожие.
+     *
+     * @param out        поток вывода
+     * @param dictionary словарь запросов
+     * @param input      введённая строка
+     */
+    private static void printUnknown(PrintStream out, QueryDictionary dictionary, String input) {
+        out.println("Запрос «" + input + "» отсутствует в словаре.");
+        List<String> hints = dictionary.suggest(input, 3);
+        if (!hints.isEmpty()) {
+            out.println("Возможно, вы имели в виду: " + String.join(", ", hints));
+        }
+        out.println("Команда «список» покажет все доступные запросы.");
+    }
+
+    /**
+     * Запрашивает данные у SWAPI и выводит справку. Любая ошибка превращается
+     * в сообщение, программа продолжает работу.
+     *
+     * @param session объекты диалога
+     * @param entry   запись словаря
+     * @param input   введённая строка (для журнала)
+     */
+    private static void printReport(Session session, QueryEntry entry, String input) {
+        PrintStream out = session.out();
+        int before = session.client().getRequestCounter();
         try {
-            out.println(service.describe(entry.get()));
+            out.println(session.service().describe(entry));
             out.println("(запросов к API для этого ответа: "
-                    + (client.getRequestCounter() - before) + ")");
+                    + (session.client().getRequestCounter() - before) + ")");
         } catch (SwapiException e) {
             LOG.error("Запрос «{}» завершился ошибкой: {}", input, e.getMessage());
             out.println("Ошибка: " + e.getMessage());
+        } catch (RuntimeException e) {
+            LOG.error("Непредвиденная ошибка при запросе «{}»", input, e);
+            out.println("Непредвиденная ошибка: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Принудительно перечитывает файл словаря (команда «обновить»).
+     *
+     * @param out      поток вывода
+     * @param reloader хранитель словаря
+     */
+    private static void reloadDictionary(PrintStream out, DictionaryReloader reloader) {
+        try {
+            out.println("Словарь перечитан, слов: " + reloader.reload().size());
+        } catch (IOException | RuntimeException e) {
+            LOG.error("Словарь не перечитан: {}", e.getMessage());
+            out.println("Не удалось перечитать словарь: " + e.getMessage());
         }
     }
 
@@ -128,7 +197,7 @@ public class Main {
      * @param out поток вывода
      */
     private static void printHelp(PrintStream out) {
-        out.println("Команды: список (list), помощь (help), выход (exit).");
+        out.println("Команды: список (list), обновить (reload), помощь (help), выход (exit).");
         out.println("Любое слово из словаря возвращает справку по персонажу, планете, фильму,");
         out.println("расе, звездолёту или транспорту. Регистр и буква «ё» не важны.");
     }
